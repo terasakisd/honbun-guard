@@ -3,7 +3,7 @@
  * Plugin Name: 本文誤削除防止プラグイン
  * Plugin URI:  https://github.com/terasakisd/honbun-guard
  * Description: 公開済み・非公開の記事を保存したとき、本文の文字数が前回より大きく減っていたら保存をブロックします。見出しが減っていた場合は警告を表示します。
- * Version: 1.5.0
+ * Version: 1.5.1
  * Author: -
  * License: GPL-2.0-or-later
  * Text Domain: honbun-guard
@@ -14,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'HBG_VERSION', '1.5.0' );
+define( 'HBG_VERSION', '1.5.1' );
 define( 'HBG_PLUGIN_FILE', __FILE__ );
 
 class Honbun_Guard {
@@ -228,6 +228,20 @@ class Honbun_Guard {
 		return true;
 	}
 
+	/**
+	 * 基準値の計算に使う、保存済みの生の本文を取得する。
+	 *
+	 * 編集画面のグローバル $post は 'edit' コンテキストで取得されており、
+	 * ビジュアルエディタが無効（user_can_richedit() が false）の環境では
+	 * post_content がHTMLエスケープ済み（< が &lt; 等）になっている。
+	 * そのまま数えるとタグまで本文の文字として数えてしまい、一文字も
+	 * 変更していなくても「大幅減少」と誤判定されるため、生の値を取り直す。
+	 */
+	private function saved_content( $post ) {
+		$raw = get_post( $post->ID );
+		return $raw ? (string) $raw->post_content : '';
+	}
+
 	/** クラシックエディタのフォーム内に、許可フラグ用の隠しフィールドを出力 */
 	public function print_override_field( $post ) {
 		if ( ! $this->is_guarded_post( $post ) ) {
@@ -250,9 +264,10 @@ class Honbun_Guard {
 		}
 
 		$settings = $this->get_settings();
+		$content  = $this->saved_content( $post );
 		$config   = array(
-			'oldChars'    => $this->count_chars( $post->post_content ),
-			'oldHeadings' => $this->count_headings( $post->post_content ),
+			'oldChars'    => $this->count_chars( $content ),
+			'oldHeadings' => $this->count_headings( $content ),
 			'threshold'   => (float) $settings['threshold_percent'],
 			'minChars'    => (int) $settings['min_chars'],
 		);
@@ -267,6 +282,8 @@ class Honbun_Guard {
 
 			function countChars( html ) {
 				var text = String( html ).replace( /<!--[\s\S]*?-->/g, '' );
+				// サーバー側（wp_strip_all_tags）と同じく script / style の中身は数えない
+				text = text.replace( /<(script|style)[^>]*?>[\s\S]*?<\/\1>/gi, '' );
 				var div = document.createElement( 'div' );
 				div.innerHTML = text;
 				text = ( div.textContent || '' ).replace( /\s+/g, '' );
@@ -411,7 +428,7 @@ class Honbun_Guard {
 
 		wp_add_inline_script(
 			'hbg-block-editor',
-			'window.hbgEditorCfg = ' . wp_json_encode( array( 'oldHeadings' => $this->count_headings( $post->post_content ) ) ) . ';'
+			'window.hbgEditorCfg = ' . wp_json_encode( array( 'oldHeadings' => $this->count_headings( $this->saved_content( $post ) ) ) ) . ';'
 		);
 
 		$js = <<<'JS'
